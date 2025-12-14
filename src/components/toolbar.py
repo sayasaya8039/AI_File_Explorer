@@ -2,7 +2,7 @@
 from pathlib import Path
 from PySide6.QtWidgets import (
     QWidget, QHBoxLayout, QToolButton, QLineEdit,
-    QMenu, QButtonGroup
+    QMenu, QButtonGroup, QFrame
 )
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtGui import QIcon, QAction
@@ -11,6 +11,7 @@ from PySide6.QtGui import QIcon, QAction
 class Toolbar(QWidget):
     """ナビゲーション＆ツールバー"""
 
+    # ナビゲーションシグナル
     back_clicked = Signal()
     forward_clicked = Signal()
     up_clicked = Signal()
@@ -18,6 +19,16 @@ class Toolbar(QWidget):
     path_entered = Signal(Path)
     view_mode_changed = Signal(str)  # icons, list, details, tiles
     settings_clicked = Signal()
+
+    # ファイル操作シグナル
+    new_folder_clicked = Signal()
+    new_file_clicked = Signal()
+    cut_clicked = Signal()
+    copy_clicked = Signal()
+    paste_clicked = Signal()
+    rename_clicked = Signal()
+    delete_clicked = Signal()
+    sort_requested = Signal(str, bool)  # column, ascending
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -27,7 +38,7 @@ class Toolbar(QWidget):
         """UIを構築"""
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
-        layout.setSpacing(4)
+        layout.setSpacing(2)
 
         # ナビゲーションボタン
         self.back_btn = self._create_tool_button("←", "戻る (Alt+Left)")
@@ -56,6 +67,7 @@ class Toolbar(QWidget):
                 border: 1px solid #CBD5E1;
                 border-radius: 6px;
                 padding: 6px 12px;
+                color: #1E293B;
             }
             QLineEdit:focus {
                 border-color: #7DD3FC;
@@ -66,29 +78,103 @@ class Toolbar(QWidget):
 
         layout.addSpacing(8)
 
-        # ビューモード切替
-        self.view_group = QButtonGroup(self)
-        self.view_group.setExclusive(True)
+        # 区切り線
+        layout.addWidget(self._create_separator())
+        layout.addSpacing(4)
 
-        self.icon_view_btn = self._create_tool_button("⊞", "アイコン表示", checkable=True)
-        self.icon_view_btn.setProperty("view_mode", "icons")
-        self.view_group.addButton(self.icon_view_btn)
-        layout.addWidget(self.icon_view_btn)
+        # 新規作成ボタン（ドロップダウン付き）
+        self.new_btn = self._create_tool_button("＋", "新規作成")
+        self.new_btn.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        new_menu = QMenu(self)
+        new_folder_action = new_menu.addAction("📁 新しいフォルダー")
+        new_folder_action.triggered.connect(self.new_folder_clicked.emit)
+        new_file_action = new_menu.addAction("📄 新しいファイル")
+        new_file_action.triggered.connect(self.new_file_clicked.emit)
+        self.new_btn.setMenu(new_menu)
+        self.new_btn.clicked.connect(self.new_folder_clicked.emit)
+        layout.addWidget(self.new_btn)
 
-        self.list_view_btn = self._create_tool_button("≡", "リスト表示", checkable=True)
-        self.list_view_btn.setProperty("view_mode", "list")
-        self.view_group.addButton(self.list_view_btn)
-        layout.addWidget(self.list_view_btn)
+        layout.addSpacing(4)
+        layout.addWidget(self._create_separator())
+        layout.addSpacing(4)
 
-        self.detail_view_btn = self._create_tool_button("☰", "詳細表示", checkable=True)
-        self.detail_view_btn.setProperty("view_mode", "details")
-        self.detail_view_btn.setChecked(True)
-        self.view_group.addButton(self.detail_view_btn)
-        layout.addWidget(self.detail_view_btn)
+        # 切り取り
+        self.cut_btn = self._create_tool_button("✂", "切り取り (Ctrl+X)")
+        self.cut_btn.clicked.connect(self.cut_clicked.emit)
+        layout.addWidget(self.cut_btn)
 
-        self.view_group.buttonClicked.connect(self._on_view_mode_clicked)
+        # コピー
+        self.copy_btn = self._create_tool_button("⎘", "コピー (Ctrl+C)")
+        self.copy_btn.clicked.connect(self.copy_clicked.emit)
+        layout.addWidget(self.copy_btn)
 
-        layout.addSpacing(8)
+        # 貼り付け
+        self.paste_btn = self._create_tool_button("📋", "貼り付け (Ctrl+V)")
+        self.paste_btn.clicked.connect(self.paste_clicked.emit)
+        layout.addWidget(self.paste_btn)
+
+        layout.addSpacing(4)
+        layout.addWidget(self._create_separator())
+        layout.addSpacing(4)
+
+        # 名前を変更
+        self.rename_btn = self._create_tool_button("✏", "名前を変更 (F2)")
+        self.rename_btn.clicked.connect(self.rename_clicked.emit)
+        layout.addWidget(self.rename_btn)
+
+        # 削除
+        self.delete_btn = self._create_tool_button("🗑", "削除 (Delete)")
+        self.delete_btn.clicked.connect(self.delete_clicked.emit)
+        layout.addWidget(self.delete_btn)
+
+        layout.addSpacing(4)
+        layout.addWidget(self._create_separator())
+        layout.addSpacing(4)
+
+        # 並べ替え
+        self.sort_btn = self._create_tool_button("↕", "並べ替え")
+        self.sort_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        sort_menu = QMenu(self)
+        sort_name_asc = sort_menu.addAction("名前 (昇順)")
+        sort_name_asc.triggered.connect(lambda: self.sort_requested.emit("name", True))
+        sort_name_desc = sort_menu.addAction("名前 (降順)")
+        sort_name_desc.triggered.connect(lambda: self.sort_requested.emit("name", False))
+        sort_menu.addSeparator()
+        sort_date_asc = sort_menu.addAction("更新日時 (古い順)")
+        sort_date_asc.triggered.connect(lambda: self.sort_requested.emit("date", True))
+        sort_date_desc = sort_menu.addAction("更新日時 (新しい順)")
+        sort_date_desc.triggered.connect(lambda: self.sort_requested.emit("date", False))
+        sort_menu.addSeparator()
+        sort_size_asc = sort_menu.addAction("サイズ (小さい順)")
+        sort_size_asc.triggered.connect(lambda: self.sort_requested.emit("size", True))
+        sort_size_desc = sort_menu.addAction("サイズ (大きい順)")
+        sort_size_desc.triggered.connect(lambda: self.sort_requested.emit("size", False))
+        sort_menu.addSeparator()
+        sort_type_asc = sort_menu.addAction("種類 (昇順)")
+        sort_type_asc.triggered.connect(lambda: self.sort_requested.emit("type", True))
+        self.sort_btn.setMenu(sort_menu)
+        layout.addWidget(self.sort_btn)
+
+        # 表示モード切替（ドロップダウン）
+        self.view_btn = self._create_tool_button("☰", "表示")
+        self.view_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        view_menu = QMenu(self)
+
+        icons_action = view_menu.addAction("⊞ アイコン")
+        icons_action.triggered.connect(lambda: self.view_mode_changed.emit("icons"))
+        list_action = view_menu.addAction("≡ リスト")
+        list_action.triggered.connect(lambda: self.view_mode_changed.emit("list"))
+        details_action = view_menu.addAction("☰ 詳細")
+        details_action.triggered.connect(lambda: self.view_mode_changed.emit("details"))
+        tiles_action = view_menu.addAction("⊟ タイル")
+        tiles_action.triggered.connect(lambda: self.view_mode_changed.emit("tiles"))
+
+        self.view_btn.setMenu(view_menu)
+        layout.addWidget(self.view_btn)
+
+        layout.addSpacing(4)
+        layout.addWidget(self._create_separator())
+        layout.addSpacing(4)
 
         # 設定ボタン
         self.settings_btn = self._create_tool_button("⚙", "設定")
@@ -100,23 +186,46 @@ class Toolbar(QWidget):
         btn = QToolButton()
         btn.setText(text)
         btn.setToolTip(tooltip)
-        btn.setFixedSize(32, 32)
+        btn.setFixedSize(36, 32)
         btn.setCheckable(checkable)
         btn.setStyleSheet("""
             QToolButton {
-                font-size: 16px;
+                font-size: 14px;
                 border: none;
-                border-radius: 6px;
+                border-radius: 4px;
                 background: transparent;
+                color: #0F172A;
             }
             QToolButton:hover {
                 background-color: rgba(125, 211, 252, 0.3);
             }
+            QToolButton:pressed {
+                background-color: rgba(125, 211, 252, 0.5);
+            }
             QToolButton:checked {
                 background-color: rgba(125, 211, 252, 0.5);
             }
+            QToolButton:disabled {
+                color: #94A3B8;
+            }
+            QToolButton::menu-indicator {
+                image: none;
+                width: 8px;
+            }
+            QToolButton::menu-button {
+                border: none;
+                width: 12px;
+            }
         """)
         return btn
+
+    def _create_separator(self) -> QFrame:
+        """区切り線を作成"""
+        separator = QFrame()
+        separator.setFrameShape(QFrame.Shape.VLine)
+        separator.setFrameShadow(QFrame.Shadow.Sunken)
+        separator.setStyleSheet("color: #CBD5E1;")
+        return separator
 
     def _on_path_entered(self):
         """パス入力確定"""
@@ -125,12 +234,6 @@ class Toolbar(QWidget):
             path = Path(text)
             if path.exists():
                 self.path_entered.emit(path)
-
-    def _on_view_mode_clicked(self, button: QToolButton):
-        """ビューモード切替"""
-        mode = button.property("view_mode")
-        if mode:
-            self.view_mode_changed.emit(mode)
 
     def set_path(self, path: Path):
         """パスを表示"""
@@ -141,3 +244,14 @@ class Toolbar(QWidget):
         self.back_btn.setEnabled(can_back)
         self.forward_btn.setEnabled(can_forward)
         self.up_btn.setEnabled(can_up)
+
+    def set_selection_state(self, has_selection: bool, single_selection: bool = False):
+        """選択状態に応じてボタンを有効/無効化"""
+        self.cut_btn.setEnabled(has_selection)
+        self.copy_btn.setEnabled(has_selection)
+        self.rename_btn.setEnabled(single_selection)
+        self.delete_btn.setEnabled(has_selection)
+
+    def set_paste_enabled(self, enabled: bool):
+        """貼り付けボタンの有効/無効を設定"""
+        self.paste_btn.setEnabled(enabled)

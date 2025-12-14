@@ -3,10 +3,10 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableView, QListView,
     QTreeView, QHeaderView, QAbstractItemView, QMenu, QMessageBox,
-    QInputDialog, QStyledItemDelegate, QStyle
+    QInputDialog, QStyledItemDelegate, QStyle, QApplication
 )
-from PySide6.QtCore import Signal, Qt, QModelIndex, QAbstractTableModel, QSize
-from PySide6.QtGui import QAction, QIcon, QColor, QPainter, QKeyEvent
+from PySide6.QtCore import Signal, Qt, QModelIndex, QAbstractTableModel, QSize, QMimeData, QUrl
+from PySide6.QtGui import QAction, QIcon, QColor, QPainter, QKeyEvent, QClipboard
 
 from src.models.file_item import FileItem
 from src.services.file_service import FileService
@@ -20,11 +20,14 @@ class FileTableModel(QAbstractTableModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._items: list[FileItem] = []
+        self._sort_column = 0
+        self._sort_ascending = True
 
     def set_items(self, items: list[FileItem]):
         """アイテムを設定"""
         self.beginResetModel()
         self._items = items
+        self._apply_sort()
         self.endResetModel()
 
     def get_item(self, index: QModelIndex) -> FileItem | None:
@@ -32,6 +35,37 @@ class FileTableModel(QAbstractTableModel):
         if index.isValid() and 0 <= index.row() < len(self._items):
             return self._items[index.row()]
         return None
+
+    def sort_items(self, column: str, ascending: bool):
+        """アイテムをソート"""
+        self._sort_column = column
+        self._sort_ascending = ascending
+        self.beginResetModel()
+        self._apply_sort()
+        self.endResetModel()
+
+    def _apply_sort(self):
+        """ソートを適用"""
+        if self._sort_column == "name" or self._sort_column == 0:
+            self._items.sort(
+                key=lambda x: (not x.is_dir, x.name.lower()),
+                reverse=not self._sort_ascending
+            )
+        elif self._sort_column == "size" or self._sort_column == 1:
+            self._items.sort(
+                key=lambda x: (not x.is_dir, x.size),
+                reverse=not self._sort_ascending
+            )
+        elif self._sort_column == "type" or self._sort_column == 2:
+            self._items.sort(
+                key=lambda x: (not x.is_dir, x.extension.lower() if x.extension else ""),
+                reverse=not self._sort_ascending
+            )
+        elif self._sort_column == "date" or self._sort_column == 3:
+            self._items.sort(
+                key=lambda x: (not x.is_dir, x.modified if x.modified else ""),
+                reverse=not self._sort_ascending
+            )
 
     def rowCount(self, parent=QModelIndex()):
         return len(self._items)
@@ -88,6 +122,11 @@ class FileView(QWidget):
     path_changed = Signal(Path)
     file_opened = Signal(Path)
     selection_changed = Signal(list)
+    clipboard_changed = Signal(bool)  # クリップボードにデータがあるか
+
+    # クリップボード（クラス変数で共有）
+    _clipboard_paths: list[Path] = []
+    _clipboard_cut: bool = False
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -196,6 +235,51 @@ class FileView(QWidget):
                 items.append(item)
         return items
 
+    def sort_by(self, column: str, ascending: bool):
+        """指定カラムでソート"""
+        self._model.sort_items(column, ascending)
+
+    # クリップボード操作
+    def copy_selected(self):
+        """選択アイテムをコピー"""
+        items = self.get_selected_items()
+        if items:
+            FileView._clipboard_paths = [item.path for item in items]
+            FileView._clipboard_cut = False
+            self.clipboard_changed.emit(True)
+
+    def cut_selected(self):
+        """選択アイテムを切り取り"""
+        items = self.get_selected_items()
+        if items:
+            FileView._clipboard_paths = [item.path for item in items]
+            FileView._clipboard_cut = True
+            self.clipboard_changed.emit(True)
+
+    def paste(self):
+        """貼り付け"""
+        if not FileView._clipboard_paths or not self._current_path:
+            return
+
+        success = False
+        if FileView._clipboard_cut:
+            success = FileService.move(FileView._clipboard_paths, self._current_path)
+            if success:
+                FileView._clipboard_paths = []
+                FileView._clipboard_cut = False
+                self.clipboard_changed.emit(False)
+        else:
+            success = FileService.copy(FileView._clipboard_paths, self._current_path)
+
+        if success:
+            self.refresh()
+        else:
+            QMessageBox.warning(self, "エラー", "ファイルの操作に失敗しました")
+
+    def has_clipboard_data(self) -> bool:
+        """クリップボードにデータがあるか"""
+        return len(FileView._clipboard_paths) > 0
+
     def _on_double_click(self, index: QModelIndex):
         """ダブルクリック"""
         item = self._model.get_item(index)
@@ -224,8 +308,13 @@ class FileView(QWidget):
 
         # 新規フォルダ
         new_folder_action = QAction("新規フォルダ", self)
-        new_folder_action.triggered.connect(self._create_folder)
+        new_folder_action.triggered.connect(self.create_folder)
         menu.addAction(new_folder_action)
+
+        # 新規ファイル
+        new_file_action = QAction("新規ファイル", self)
+        new_file_action.triggered.connect(self.create_file)
+        menu.addAction(new_file_action)
 
         if selected:
             menu.addSeparator()
@@ -233,25 +322,35 @@ class FileView(QWidget):
             # コピー
             copy_action = QAction("コピー", self)
             copy_action.setShortcut("Ctrl+C")
+            copy_action.triggered.connect(self.copy_selected)
             menu.addAction(copy_action)
 
             # 切り取り
             cut_action = QAction("切り取り", self)
             cut_action.setShortcut("Ctrl+X")
+            cut_action.triggered.connect(self.cut_selected)
             menu.addAction(cut_action)
 
+        # 貼り付け
+        if FileView._clipboard_paths:
+            paste_action = QAction("貼り付け", self)
+            paste_action.setShortcut("Ctrl+V")
+            paste_action.triggered.connect(self.paste)
+            menu.addAction(paste_action)
+
+        if selected:
             menu.addSeparator()
 
             # 名前変更
             rename_action = QAction("名前を変更", self)
             rename_action.setShortcut("F2")
-            rename_action.triggered.connect(self._rename_selected)
+            rename_action.triggered.connect(self.rename_selected)
             menu.addAction(rename_action)
 
             # 削除
             delete_action = QAction("削除", self)
             delete_action.setShortcut("Delete")
-            delete_action.triggered.connect(self._delete_selected)
+            delete_action.triggered.connect(self.delete_selected)
             menu.addAction(delete_action)
 
             menu.addSeparator()
@@ -270,7 +369,7 @@ class FileView(QWidget):
             else:
                 self.file_opened.emit(item.path)
 
-    def _create_folder(self):
+    def create_folder(self):
         """新規フォルダを作成"""
         if not self._current_path:
             return
@@ -283,7 +382,21 @@ class FileView(QWidget):
             else:
                 QMessageBox.warning(self, "エラー", "フォルダを作成できませんでした")
 
-    def _rename_selected(self):
+    def create_file(self):
+        """新規ファイルを作成"""
+        if not self._current_path:
+            return
+
+        name, ok = QInputDialog.getText(self, "新規ファイル", "ファイル名:")
+        if ok and name:
+            new_path = self._current_path / name
+            try:
+                new_path.touch()
+                self.refresh()
+            except Exception:
+                QMessageBox.warning(self, "エラー", "ファイルを作成できませんでした")
+
+    def rename_selected(self):
         """選択アイテムの名前を変更"""
         items = self.get_selected_items()
         if len(items) != 1:
@@ -298,7 +411,7 @@ class FileView(QWidget):
             else:
                 QMessageBox.warning(self, "エラー", "名前を変更できませんでした")
 
-    def _delete_selected(self):
+    def delete_selected(self):
         """選択アイテムを削除"""
         items = self.get_selected_items()
         if not items:
@@ -328,8 +441,17 @@ class FileView(QWidget):
         elif event.key() == Qt.Key.Key_F5:
             self.refresh()
         elif event.key() == Qt.Key.Key_Delete:
-            self._delete_selected()
+            self.delete_selected()
         elif event.key() == Qt.Key.Key_F2:
-            self._rename_selected()
+            self.rename_selected()
+        elif event.modifiers() == Qt.KeyboardModifier.ControlModifier:
+            if event.key() == Qt.Key.Key_C:
+                self.copy_selected()
+            elif event.key() == Qt.Key.Key_X:
+                self.cut_selected()
+            elif event.key() == Qt.Key.Key_V:
+                self.paste()
+            else:
+                super().keyPressEvent(event)
         else:
             super().keyPressEvent(event)

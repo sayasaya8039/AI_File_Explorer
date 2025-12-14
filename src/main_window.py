@@ -61,6 +61,22 @@ class MainWindow(QMainWindow):
         self.toolbar.refresh_clicked.connect(self._refresh)
         self.toolbar.path_entered.connect(self._navigate_to)
         self.toolbar.settings_clicked.connect(self._show_settings)
+
+        # 新しいツールバーシグナルを接続
+        self.toolbar.new_folder_clicked.connect(self._new_folder)
+        self.toolbar.new_file_clicked.connect(self._new_file)
+        self.toolbar.cut_clicked.connect(self._cut)
+        self.toolbar.copy_clicked.connect(self._copy)
+        self.toolbar.paste_clicked.connect(self._paste)
+        self.toolbar.rename_clicked.connect(self._rename)
+        self.toolbar.delete_clicked.connect(self._delete)
+        self.toolbar.sort_requested.connect(self._sort)
+        self.toolbar.view_mode_changed.connect(self._change_view_mode)
+
+        # 初期ボタン状態を設定
+        self.toolbar.set_selection_state(False)
+        self.toolbar.set_paste_enabled(False)
+
         main_layout.addWidget(self.toolbar)
 
         # 検索バー
@@ -135,6 +151,13 @@ class MainWindow(QMainWindow):
         # 設定
         QShortcut(QKeySequence("Ctrl+,"), self, self._show_settings)
 
+        # ファイル操作
+        QShortcut(QKeySequence("Ctrl+C"), self, self._copy)
+        QShortcut(QKeySequence("Ctrl+X"), self, self._cut)
+        QShortcut(QKeySequence("Ctrl+V"), self, self._paste)
+        QShortcut(QKeySequence("Delete"), self, self._delete)
+        QShortcut(QKeySequence("F2"), self, self._rename)
+
     def _apply_theme(self):
         """テーマを適用"""
         stylesheet = get_stylesheet(self.settings.theme)
@@ -155,6 +178,7 @@ class MainWindow(QMainWindow):
         file_view.path_changed.connect(self._on_path_changed)
         file_view.file_opened.connect(self._open_file)
         file_view.selection_changed.connect(self._on_selection_changed)
+        file_view.clipboard_changed.connect(self._on_clipboard_changed)
         file_view.set_path(path)
 
         self.tab_manager.add_tab(file_view, path)
@@ -202,10 +226,19 @@ class MainWindow(QMainWindow):
         else:
             self.ai_panel.set_file(None)
 
+        # ツールバーボタンの状態を更新
+        has_selection = len(items) > 0
+        single_selection = len(items) == 1
+        self.toolbar.set_selection_state(has_selection, single_selection)
+
         # ステータスバー更新
         if items:
             total_size = sum(i.size for i in items if not i.is_dir)
             self.status_bar.showMessage(f"{len(items)}個選択中（{self._format_size(total_size)}）")
+
+    def _on_clipboard_changed(self, has_data: bool):
+        """クリップボードの状態が変更された"""
+        self.toolbar.set_paste_enabled(has_data)
 
     def _format_size(self, size: int) -> str:
         """サイズをフォーマット"""
@@ -253,6 +286,67 @@ class MainWindow(QMainWindow):
         if self.tab_manager.count() > 1:
             index = self.tab_manager.currentIndex()
             self.tab_manager.tabCloseRequested.emit(index)
+
+    # ファイル操作
+    def _new_folder(self):
+        """新規フォルダを作成"""
+        view = self._get_current_file_view()
+        if view:
+            view.create_folder()
+
+    def _new_file(self):
+        """新規ファイルを作成"""
+        view = self._get_current_file_view()
+        if view:
+            view.create_file()
+
+    def _cut(self):
+        """切り取り"""
+        view = self._get_current_file_view()
+        if view:
+            view.cut_selected()
+            self.toolbar.set_paste_enabled(True)
+            self.status_bar.showMessage("切り取りしました")
+
+    def _copy(self):
+        """コピー"""
+        view = self._get_current_file_view()
+        if view:
+            view.copy_selected()
+            self.toolbar.set_paste_enabled(True)
+            self.status_bar.showMessage("コピーしました")
+
+    def _paste(self):
+        """貼り付け"""
+        view = self._get_current_file_view()
+        if view:
+            view.paste()
+            self.status_bar.showMessage("貼り付けしました")
+
+    def _rename(self):
+        """名前を変更"""
+        view = self._get_current_file_view()
+        if view:
+            view.rename_selected()
+
+    def _delete(self):
+        """削除"""
+        view = self._get_current_file_view()
+        if view:
+            view.delete_selected()
+
+    def _sort(self, column: str, ascending: bool):
+        """ソート"""
+        view = self._get_current_file_view()
+        if view:
+            view.sort_by(column, ascending)
+            order = "昇順" if ascending else "降順"
+            self.status_bar.showMessage(f"{column}で{order}にソートしました")
+
+    def _change_view_mode(self, mode: str):
+        """表示モードを変更"""
+        # TODO: 表示モード切替の実装
+        self.status_bar.showMessage(f"表示モード: {mode}")
 
     def _search(self, query: str):
         """検索を実行"""
