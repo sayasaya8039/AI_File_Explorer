@@ -48,19 +48,23 @@ class AIPanel(QWidget):
         self.setObjectName("aiPanel")
         self.setMaximumWidth(300)
 
+        # 白系スタイル
+        label_style = "font-weight: bold; color: #FFFFFF;"
+        text_style = "color: #FFFFFF;"
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(12)
 
         # タイトル
         title = QLabel("AI分析")
-        title.setStyleSheet("font-size: 16px; font-weight: bold;")
+        title.setStyleSheet("font-size: 16px; font-weight: bold; color: #FFFFFF;")
         layout.addWidget(title)
 
         # ファイル情報
         self.file_info = QLabel("ファイルを選択してください")
         self.file_info.setWordWrap(True)
-        self.file_info.setStyleSheet("color: #64748B;")
+        self.file_info.setStyleSheet("color: #E0F2FE;")
         layout.addWidget(self.file_info)
 
         # セパレータ
@@ -70,7 +74,7 @@ class AIPanel(QWidget):
 
         # カテゴリ
         cat_label = QLabel("カテゴリ")
-        cat_label.setStyleSheet("font-weight: bold;")
+        cat_label.setStyleSheet(label_style)
         layout.addWidget(cat_label)
 
         self.category_label = QLabel("-")
@@ -78,12 +82,13 @@ class AIPanel(QWidget):
             background-color: rgba(125, 211, 252, 0.3);
             border-radius: 8px;
             padding: 8px;
+            color: #FFFFFF;
         """)
         layout.addWidget(self.category_label)
 
         # タグ
         tag_label = QLabel("タグ")
-        tag_label.setStyleSheet("font-weight: bold;")
+        tag_label.setStyleSheet(label_style)
         layout.addWidget(tag_label)
 
         self.tags_container = QWidget()
@@ -94,11 +99,12 @@ class AIPanel(QWidget):
 
         # 説明
         desc_label = QLabel("説明")
-        desc_label.setStyleSheet("font-weight: bold;")
+        desc_label.setStyleSheet(label_style)
         layout.addWidget(desc_label)
 
         self.description_label = QLabel("-")
         self.description_label.setWordWrap(True)
+        self.description_label.setStyleSheet(text_style)
         layout.addWidget(self.description_label)
 
         # セパレータ
@@ -134,7 +140,7 @@ class AIPanel(QWidget):
         layout.addWidget(sep3)
 
         cleanup_label = QLabel("デスクトップ整理")
-        cleanup_label.setStyleSheet("font-weight: bold;")
+        cleanup_label.setStyleSheet("font-weight: bold; color: #FFFFFF;")
         layout.addWidget(cleanup_label)
 
         self.cleanup_btn = QPushButton("整理提案を表示")
@@ -143,7 +149,7 @@ class AIPanel(QWidget):
 
         self.cleanup_info = QLabel("")
         self.cleanup_info.setWordWrap(True)
-        self.cleanup_info.setStyleSheet("color: #64748B; font-size: 11px;")
+        self.cleanup_info.setStyleSheet("color: #E0F2FE; font-size: 11px;")
         layout.addWidget(self.cleanup_info)
 
     def set_file(self, item: FileItem | None):
@@ -193,12 +199,13 @@ class AIPanel(QWidget):
                     border-radius: 10px;
                     padding: 4px 8px;
                     font-size: 11px;
+                    color: #FFFFFF;
                 """)
                 self.tags_layout.addWidget(tag_label)
             self.tags_layout.addStretch()
         else:
             no_tags = QLabel("タグなし")
-            no_tags.setStyleSheet("color: #94A3B8;")
+            no_tags.setStyleSheet("color: #E0F2FE;")
             self.tags_layout.addWidget(no_tags)
 
     def _analyze_file(self):
