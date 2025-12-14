@@ -3,13 +3,70 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableView, QListView,
     QTreeView, QHeaderView, QAbstractItemView, QMenu, QMessageBox,
-    QInputDialog, QStyledItemDelegate, QStyle, QApplication
+    QInputDialog, QStyledItemDelegate, QStyle, QApplication, QToolTip, QLabel
 )
-from PySide6.QtCore import Signal, Qt, QModelIndex, QAbstractTableModel, QSize, QMimeData, QUrl
-from PySide6.QtGui import QAction, QIcon, QColor, QPainter, QKeyEvent, QClipboard
+from PySide6.QtCore import Signal, Qt, QModelIndex, QAbstractTableModel, QSize, QMimeData, QUrl, QPoint, QEvent
+from PySide6.QtGui import QAction, QIcon, QColor, QPainter, QKeyEvent, QClipboard, QPixmap, QImage
 
 from src.models.file_item import FileItem
 from src.services.file_service import FileService
+
+
+# 画像ファイル拡張子
+IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.ico', '.tiff', '.tif'}
+
+
+class ImagePreviewWidget(QLabel):
+    """画像プレビュー用ウィジェット"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.WindowType.ToolTip | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setStyleSheet("""
+            QLabel {
+                background-color: #1E293B;
+                border: 2px solid #7DD3FC;
+                border-radius: 8px;
+                padding: 8px;
+            }
+        """)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._max_size = 250
+
+    def show_image(self, path: Path, pos: QPoint):
+        """画像を表示"""
+        try:
+            pixmap = QPixmap(str(path))
+            if pixmap.isNull():
+                return False
+
+            # 最大サイズに収める
+            if pixmap.width() > self._max_size or pixmap.height() > self._max_size:
+                pixmap = pixmap.scaled(
+                    self._max_size, self._max_size,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation
+                )
+
+            self.setPixmap(pixmap)
+            self.adjustSize()
+
+            # 画面内に収まるように位置調整
+            screen = QApplication.primaryScreen().availableGeometry()
+            x = pos.x() + 20
+            y = pos.y() + 20
+
+            if x + self.width() > screen.right():
+                x = pos.x() - self.width() - 10
+            if y + self.height() > screen.bottom():
+                y = pos.y() - self.height() - 10
+
+            self.move(x, y)
+            self.show()
+            return True
+        except Exception:
+            return False
 
 
 class FileTableModel(QAbstractTableModel):
@@ -135,6 +192,10 @@ class FileView(QWidget):
         self._history_index = -1
         self._view_mode = "details"  # icons, list, details, tiles
 
+        # 画像プレビュー
+        self._preview_widget = ImagePreviewWidget()
+        self._last_hover_index = None
+
         self._setup_ui()
 
     def _setup_ui(self):
@@ -154,6 +215,10 @@ class FileView(QWidget):
         self._table_view.verticalHeader().setVisible(False)
         self._table_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
+        # マウストラッキングを有効化（ホバー検出用）
+        self._table_view.setMouseTracking(True)
+        self._table_view.viewport().installEventFilter(self)
+
         # ヘッダー設定
         header = self._table_view.horizontalHeader()
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
@@ -172,6 +237,34 @@ class FileView(QWidget):
         self._table_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
 
         layout.addWidget(self._table_view)
+
+    def eventFilter(self, obj, event):
+        """イベントフィルター（画像プレビュー用）"""
+        if obj == self._table_view.viewport():
+            if event.type() == QEvent.Type.MouseMove:
+                pos = event.pos()
+                index = self._table_view.indexAt(pos)
+
+                if index.isValid():
+                    item = self._model.get_item(index)
+                    if item and not item.is_dir:
+                        ext = item.extension.lower() if item.extension else ""
+                        if ext in IMAGE_EXTENSIONS:
+                            if self._last_hover_index != index.row():
+                                self._last_hover_index = index.row()
+                                global_pos = self._table_view.viewport().mapToGlobal(pos)
+                                self._preview_widget.show_image(item.path, global_pos)
+                            return False
+
+                # 画像以外の場合はプレビューを隠す
+                self._preview_widget.hide()
+                self._last_hover_index = None
+
+            elif event.type() == QEvent.Type.Leave:
+                self._preview_widget.hide()
+                self._last_hover_index = None
+
+        return super().eventFilter(obj, event)
 
     def set_path(self, path: Path, add_history: bool = True):
         """表示パスを設定"""
