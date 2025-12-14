@@ -307,4 +307,38 @@ def get_stylesheet(theme: str = "light") -> str:
         border-radius: 12px;
         padding: 12px;
     }}
+
+    /* メッセージボックス */
+    QMessageBox {{
+        background-color: {c['surface']};
+    }}
+
+    QMessageBox QLabel {{
+        color: {c['text']};
+        font-size: 14px;
+    }}
+
+    /* 入力ダイアログ */
+    QInputDialog {{
+        background-color: {c['surface']};
+    }}
+
+    QInputDialog QLabel {{
+        color: {c['text']};
+    }}
+
+    QInputDialog QLineEdit {{
+        color: {c['text']};
+        background-color: {c['background']};
+    }}
+
+    /* ダイアログ全般 */
+    QDialog {{
+        background-color: {c['surface']};
+        color: {c['text']};
+    }}
+
+    QDialog QLabel {{
+        color: {c['text']};
+    }}
     """
