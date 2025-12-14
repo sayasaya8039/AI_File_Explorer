@@ -9,9 +9,10 @@ from typing import Optional
 class Settings:
     """アプリケーション設定"""
     # AI設定
-    ai_provider: str = "anthropic"  # "anthropic" または "openai"
+    ai_provider: str = "anthropic"  # "anthropic", "openai", "gemini"
     anthropic_api_key: str = ""
     openai_api_key: str = ""
+    gemini_api_key: str = ""
 
     # 表示設定
     theme: str = "light"  # "light" または "dark"

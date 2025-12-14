@@ -49,6 +49,15 @@ class AIService:
             except ImportError:
                 pass
 
+        elif self.settings.ai_provider == "gemini" and self.settings.gemini_api_key:
+            try:
+                import google.generativeai as genai
+                genai.configure(api_key=self.settings.gemini_api_key)
+                self._client = genai.GenerativeModel("gemini-1.5-flash")
+                return self._client
+            except ImportError:
+                pass
+
         return None
 
     def classify_file(self, file_path: Path) -> dict:
@@ -82,13 +91,18 @@ JSONのみを返してください。"""
                     messages=[{"role": "user", "content": prompt}]
                 )
                 result_text = response.content[0].text
-            else:
+            elif self.settings.ai_provider == "openai":
                 response = client.chat.completions.create(
                     model="gpt-4o-mini",
                     max_tokens=200,
                     messages=[{"role": "user", "content": prompt}]
                 )
                 result_text = response.choices[0].message.content
+            elif self.settings.ai_provider == "gemini":
+                response = client.generate_content(prompt)
+                result_text = response.text
+            else:
+                return self._rule_based_classify(file_path)
 
             return json.loads(result_text)
 

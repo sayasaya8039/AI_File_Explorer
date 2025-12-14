@@ -68,6 +68,7 @@ class SettingsDialog(QDialog):
         self.provider_combo = QComboBox()
         self.provider_combo.addItem("Anthropic (Claude)", "anthropic")
         self.provider_combo.addItem("OpenAI (GPT)", "openai")
+        self.provider_combo.addItem("Google (Gemini)", "gemini")
         provider_layout.addRow("プロバイダー:", self.provider_combo)
 
         layout.addWidget(provider_group)
@@ -93,6 +94,17 @@ class SettingsDialog(QDialog):
         openai_layout.addRow("APIキー:", self.openai_key)
 
         layout.addWidget(openai_group)
+
+        # Gemini設定
+        gemini_group = QGroupBox("Google Gemini設定")
+        gemini_layout = QFormLayout(gemini_group)
+
+        self.gemini_key = QLineEdit()
+        self.gemini_key.setEchoMode(QLineEdit.EchoMode.Password)
+        self.gemini_key.setPlaceholderText("AIza...")
+        gemini_layout.addRow("APIキー:", self.gemini_key)
+
+        layout.addWidget(gemini_group)
 
         # 注意書き
         note = QLabel(
@@ -178,6 +190,7 @@ class SettingsDialog(QDialog):
             self.provider_combo.setCurrentIndex(index)
         self.anthropic_key.setText(self.settings.anthropic_api_key)
         self.openai_key.setText(self.settings.openai_api_key)
+        self.gemini_key.setText(self.settings.gemini_api_key)
 
         # 表示設定
         index = self.theme_combo.findData(self.settings.theme)
@@ -198,6 +211,7 @@ class SettingsDialog(QDialog):
         self.settings.ai_provider = self.provider_combo.currentData()
         self.settings.anthropic_api_key = self.anthropic_key.text()
         self.settings.openai_api_key = self.openai_key.text()
+        self.settings.gemini_api_key = self.gemini_key.text()
 
         # 表示設定
         self.settings.theme = self.theme_combo.currentData()
