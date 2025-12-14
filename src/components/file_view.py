@@ -20,6 +20,53 @@ from src.services.file_service import FileService
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.ico', '.tiff', '.tif'}
 
 
+class ThumbnailCache:
+    """サムネイルキャッシュ"""
+
+    _cache: dict[str, QIcon] = {}
+    _max_cache_size = 500
+
+    @classmethod
+    def get_thumbnail(cls, path: Path, size: int = 64) -> QIcon | None:
+        """サムネイルを取得（キャッシュあり）"""
+        cache_key = f"{path}_{size}"
+
+        if cache_key in cls._cache:
+            return cls._cache[cache_key]
+
+        try:
+            pixmap = QPixmap(str(path))
+            if pixmap.isNull():
+                return None
+
+            # 正方形にクロップしてリサイズ
+            scaled = pixmap.scaled(
+                size, size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+
+            icon = QIcon(scaled)
+
+            # キャッシュに追加（上限を超えたら古いものを削除）
+            if len(cls._cache) >= cls._max_cache_size:
+                # 最初の100件を削除
+                keys_to_remove = list(cls._cache.keys())[:100]
+                for key in keys_to_remove:
+                    del cls._cache[key]
+
+            cls._cache[cache_key] = icon
+            return icon
+
+        except Exception:
+            return None
+
+    @classmethod
+    def clear(cls):
+        """キャッシュをクリア"""
+        cls._cache.clear()
+
+
 class ImagePreviewWidget(QLabel):
     """画像プレビュー用ウィジェット"""
 
@@ -148,6 +195,15 @@ class FileListModel(QAbstractListModel):
 
     def _get_icon(self, item: FileItem) -> QIcon:
         """アイテムのアイコンを取得"""
+        # 画像ファイルはサムネイルを表示
+        if not item.is_dir and item.extension:
+            ext = item.extension.lower()
+            if ext in IMAGE_EXTENSIONS:
+                thumbnail = ThumbnailCache.get_thumbnail(item.path, 64)
+                if thumbnail:
+                    return thumbnail
+
+        # 通常のアイコン
         style = QApplication.style()
         if style:
             if item.is_dir:
@@ -252,6 +308,15 @@ class FileTableModel(QAbstractTableModel):
 
     def _get_icon(self, item: FileItem) -> QIcon:
         """アイテムのアイコンを取得"""
+        # 画像ファイルはサムネイルを表示
+        if not item.is_dir and item.extension:
+            ext = item.extension.lower()
+            if ext in IMAGE_EXTENSIONS:
+                thumbnail = ThumbnailCache.get_thumbnail(item.path, 24)
+                if thumbnail:
+                    return thumbnail
+
+        # 通常のアイコン
         style = self.parent().style() if self.parent() else None
         if style:
             if item.is_dir:
