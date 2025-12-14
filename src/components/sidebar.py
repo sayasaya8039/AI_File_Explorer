@@ -29,15 +29,36 @@ class Sidebar(QWidget):
         layout.setContentsMargins(8, 8, 8, 8)
         layout.setSpacing(12)
 
+        # サイドバーラベル用スタイル（白系）
+        label_style = "font-weight: bold; font-size: 14px; color: #FFFFFF;"
+        tree_style = """
+            QTreeWidget {
+                background-color: transparent;
+                border: none;
+                color: #FFFFFF;
+            }
+            QTreeWidget::item {
+                padding: 4px;
+                color: #FFFFFF;
+            }
+            QTreeWidget::item:hover {
+                background-color: rgba(255, 255, 255, 0.2);
+            }
+            QTreeWidget::item:selected {
+                background-color: rgba(255, 255, 255, 0.3);
+            }
+        """
+
         # クイックアクセス
         quick_label = QLabel("クイックアクセス")
-        quick_label.setStyleSheet("font-weight: bold; font-size: 14px;")
+        quick_label.setStyleSheet(label_style)
         layout.addWidget(quick_label)
 
         self.quick_tree = QTreeWidget()
         self.quick_tree.setHeaderHidden(True)
         self.quick_tree.setIndentation(16)
         self.quick_tree.setMaximumHeight(200)
+        self.quick_tree.setStyleSheet(tree_style)
         self.quick_tree.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self.quick_tree)
 
@@ -48,13 +69,14 @@ class Sidebar(QWidget):
 
         # ドライブ
         drive_label = QLabel("ドライブ")
-        drive_label.setStyleSheet("font-weight: bold; font-size: 14px;")
+        drive_label.setStyleSheet(label_style)
         layout.addWidget(drive_label)
 
         self.drive_tree = QTreeWidget()
         self.drive_tree.setHeaderHidden(True)
         self.drive_tree.setIndentation(16)
         self.drive_tree.setMaximumHeight(150)
+        self.drive_tree.setStyleSheet(tree_style)
         self.drive_tree.itemClicked.connect(self._on_item_clicked)
         layout.addWidget(self.drive_tree)
 
@@ -65,12 +87,13 @@ class Sidebar(QWidget):
 
         # タグ
         tag_label = QLabel("タグ")
-        tag_label.setStyleSheet("font-weight: bold; font-size: 14px;")
+        tag_label.setStyleSheet(label_style)
         layout.addWidget(tag_label)
 
         self.tag_tree = QTreeWidget()
         self.tag_tree.setHeaderHidden(True)
         self.tag_tree.setIndentation(16)
+        self.tag_tree.setStyleSheet(tree_style)
         self.tag_tree.itemClicked.connect(self._on_tag_clicked)
         layout.addWidget(self.tag_tree)
 
