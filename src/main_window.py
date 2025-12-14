@@ -345,8 +345,16 @@ class MainWindow(QMainWindow):
 
     def _change_view_mode(self, mode: str):
         """表示モードを変更"""
-        # TODO: 表示モード切替の実装
-        self.status_bar.showMessage(f"表示モード: {mode}")
+        view = self._get_current_file_view()
+        if view:
+            view.set_view_mode(mode)
+            mode_names = {
+                "icons": "アイコン",
+                "list": "リスト",
+                "details": "詳細",
+                "tiles": "タイル"
+            }
+            self.status_bar.showMessage(f"表示モード: {mode_names.get(mode, mode)}")
 
     def _search(self, query: str):
         """検索を実行"""

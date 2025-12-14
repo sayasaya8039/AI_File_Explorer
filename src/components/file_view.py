@@ -3,9 +3,13 @@ from pathlib import Path
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableView, QListView,
     QTreeView, QHeaderView, QAbstractItemView, QMenu, QMessageBox,
-    QInputDialog, QStyledItemDelegate, QStyle, QApplication, QToolTip, QLabel
+    QInputDialog, QStyledItemDelegate, QStyle, QApplication, QToolTip, QLabel,
+    QStackedWidget
 )
-from PySide6.QtCore import Signal, Qt, QModelIndex, QAbstractTableModel, QSize, QMimeData, QUrl, QPoint, QEvent
+from PySide6.QtCore import (
+    Signal, Qt, QModelIndex, QAbstractTableModel, QAbstractListModel,
+    QSize, QMimeData, QUrl, QPoint, QEvent
+)
 from PySide6.QtGui import QAction, QIcon, QColor, QPainter, QKeyEvent, QClipboard, QPixmap, QImage
 
 from src.models.file_item import FileItem
@@ -67,6 +71,90 @@ class ImagePreviewWidget(QLabel):
             return True
         except Exception:
             return False
+
+
+class FileListModel(QAbstractListModel):
+    """ファイルリストモデル（アイコン/リスト/タイル表示用）"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._items: list[FileItem] = []
+        self._sort_column = "name"
+        self._sort_ascending = True
+
+    def set_items(self, items: list[FileItem]):
+        """アイテムを設定"""
+        self.beginResetModel()
+        self._items = items
+        self._apply_sort()
+        self.endResetModel()
+
+    def get_item(self, index: QModelIndex) -> FileItem | None:
+        """インデックスからアイテムを取得"""
+        if index.isValid() and 0 <= index.row() < len(self._items):
+            return self._items[index.row()]
+        return None
+
+    def sort_items(self, column: str, ascending: bool):
+        """アイテムをソート"""
+        self._sort_column = column
+        self._sort_ascending = ascending
+        self.beginResetModel()
+        self._apply_sort()
+        self.endResetModel()
+
+    def _apply_sort(self):
+        """ソートを適用"""
+        if self._sort_column == "name":
+            self._items.sort(
+                key=lambda x: (not x.is_dir, x.name.lower()),
+                reverse=not self._sort_ascending
+            )
+        elif self._sort_column == "size":
+            self._items.sort(
+                key=lambda x: (not x.is_dir, x.size),
+                reverse=not self._sort_ascending
+            )
+        elif self._sort_column == "type":
+            self._items.sort(
+                key=lambda x: (not x.is_dir, x.extension.lower() if x.extension else ""),
+                reverse=not self._sort_ascending
+            )
+        elif self._sort_column == "date":
+            self._items.sort(
+                key=lambda x: (not x.is_dir, x.modified if x.modified else ""),
+                reverse=not self._sort_ascending
+            )
+
+    def rowCount(self, parent=QModelIndex()):
+        return len(self._items)
+
+    def data(self, index: QModelIndex, role=Qt.ItemDataRole.DisplayRole):
+        if not index.isValid():
+            return None
+
+        item = self._items[index.row()]
+
+        if role == Qt.ItemDataRole.DisplayRole:
+            return item.name
+
+        elif role == Qt.ItemDataRole.DecorationRole:
+            return self._get_icon(item)
+
+        elif role == Qt.ItemDataRole.UserRole:
+            return item
+
+        return None
+
+    def _get_icon(self, item: FileItem) -> QIcon:
+        """アイテムのアイコンを取得"""
+        style = QApplication.style()
+        if style:
+            if item.is_dir:
+                return style.standardIcon(QStyle.StandardPixmap.SP_DirIcon)
+            else:
+                return style.standardIcon(QStyle.StandardPixmap.SP_FileIcon)
+        return QIcon()
 
 
 class FileTableModel(QAbstractTableModel):
@@ -191,6 +279,7 @@ class FileView(QWidget):
         self._history: list[Path] = []
         self._history_index = -1
         self._view_mode = "details"  # icons, list, details, tiles
+        self._items: list[FileItem] = []
 
         # 画像プレビュー
         self._preview_widget = ImagePreviewWidget()
@@ -203,10 +292,14 @@ class FileView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
 
-        # テーブルビュー（デフォルト）
-        self._model = FileTableModel(self)
+        # スタックウィジェット（表示モード切替用）
+        self._stack = QStackedWidget()
+        layout.addWidget(self._stack)
+
+        # テーブルビュー（詳細表示）
+        self._table_model = FileTableModel(self)
         self._table_view = QTableView()
-        self._table_view.setModel(self._model)
+        self._table_view.setModel(self._table_model)
         self._table_view.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._table_view.setAlternatingRowColors(True)
@@ -214,8 +307,6 @@ class FileView(QWidget):
         self._table_view.setShowGrid(False)
         self._table_view.verticalHeader().setVisible(False)
         self._table_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-
-        # マウストラッキングを有効化（ホバー検出用）
         self._table_view.setMouseTracking(True)
         self._table_view.viewport().installEventFilter(self)
 
@@ -231,28 +322,123 @@ class FileView(QWidget):
         header.resizeSection(3, 140)
         header.resizeSection(4, 150)
 
-        # シグナル接続
+        # テーブルビューのシグナル接続
         self._table_view.doubleClicked.connect(self._on_double_click)
         self._table_view.customContextMenuRequested.connect(self._show_context_menu)
         self._table_view.selectionModel().selectionChanged.connect(self._on_selection_changed)
 
-        layout.addWidget(self._table_view)
+        self._stack.addWidget(self._table_view)
+
+        # リストモデル（アイコン/リスト/タイル共通）
+        self._list_model = FileListModel(self)
+
+        # アイコンビュー
+        self._icon_view = QListView()
+        self._icon_view.setModel(self._list_model)
+        self._icon_view.setViewMode(QListView.ViewMode.IconMode)
+        self._icon_view.setIconSize(QSize(64, 64))
+        self._icon_view.setGridSize(QSize(100, 100))
+        self._icon_view.setSpacing(10)
+        self._icon_view.setResizeMode(QListView.ResizeMode.Adjust)
+        self._icon_view.setWrapping(True)
+        self._icon_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._icon_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._icon_view.setMouseTracking(True)
+        self._icon_view.viewport().installEventFilter(self)
+
+        self._icon_view.doubleClicked.connect(self._on_list_double_click)
+        self._icon_view.customContextMenuRequested.connect(self._show_context_menu)
+        self._icon_view.selectionModel().selectionChanged.connect(self._on_list_selection_changed)
+
+        self._stack.addWidget(self._icon_view)
+
+        # リストビュー
+        self._list_view = QListView()
+        self._list_view.setModel(self._list_model)
+        self._list_view.setViewMode(QListView.ViewMode.ListMode)
+        self._list_view.setIconSize(QSize(20, 20))
+        self._list_view.setSpacing(2)
+        self._list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._list_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._list_view.setMouseTracking(True)
+        self._list_view.viewport().installEventFilter(self)
+
+        self._list_view.doubleClicked.connect(self._on_list_double_click)
+        self._list_view.customContextMenuRequested.connect(self._show_context_menu)
+        self._list_view.selectionModel().selectionChanged.connect(self._on_list_selection_changed)
+
+        self._stack.addWidget(self._list_view)
+
+        # タイルビュー
+        self._tile_view = QListView()
+        self._tile_view.setModel(self._list_model)
+        self._tile_view.setViewMode(QListView.ViewMode.IconMode)
+        self._tile_view.setIconSize(QSize(48, 48))
+        self._tile_view.setGridSize(QSize(200, 60))
+        self._tile_view.setSpacing(5)
+        self._tile_view.setResizeMode(QListView.ResizeMode.Adjust)
+        self._tile_view.setWrapping(True)
+        self._tile_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._tile_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self._tile_view.setMouseTracking(True)
+        self._tile_view.viewport().installEventFilter(self)
+
+        self._tile_view.doubleClicked.connect(self._on_list_double_click)
+        self._tile_view.customContextMenuRequested.connect(self._show_context_menu)
+        self._tile_view.selectionModel().selectionChanged.connect(self._on_list_selection_changed)
+
+        self._stack.addWidget(self._tile_view)
+
+        # デフォルトは詳細表示
+        self._stack.setCurrentIndex(0)
+
+    def set_view_mode(self, mode: str):
+        """表示モードを切替"""
+        self._view_mode = mode
+        if mode == "details":
+            self._stack.setCurrentIndex(0)
+        elif mode == "icons":
+            self._stack.setCurrentIndex(1)
+        elif mode == "list":
+            self._stack.setCurrentIndex(2)
+        elif mode == "tiles":
+            self._stack.setCurrentIndex(3)
+
+    def _get_current_view(self):
+        """現在のビューを取得"""
+        if self._view_mode == "details":
+            return self._table_view
+        elif self._view_mode == "icons":
+            return self._icon_view
+        elif self._view_mode == "list":
+            return self._list_view
+        elif self._view_mode == "tiles":
+            return self._tile_view
+        return self._table_view
+
+    def _get_current_model(self):
+        """現在のモデルを取得"""
+        if self._view_mode == "details":
+            return self._table_model
+        return self._list_model
 
     def eventFilter(self, obj, event):
         """イベントフィルター（画像プレビュー用）"""
-        if obj == self._table_view.viewport():
+        current_view = self._get_current_view()
+        if obj == current_view.viewport():
             if event.type() == QEvent.Type.MouseMove:
                 pos = event.pos()
-                index = self._table_view.indexAt(pos)
+                index = current_view.indexAt(pos)
 
                 if index.isValid():
-                    item = self._model.get_item(index)
+                    model = self._get_current_model()
+                    item = model.get_item(index)
                     if item and not item.is_dir:
                         ext = item.extension.lower() if item.extension else ""
                         if ext in IMAGE_EXTENSIONS:
                             if self._last_hover_index != index.row():
                                 self._last_hover_index = index.row()
-                                global_pos = self._table_view.viewport().mapToGlobal(pos)
+                                global_pos = current_view.viewport().mapToGlobal(pos)
                                 self._preview_widget.show_image(item.path, global_pos)
                             return False
 
@@ -285,8 +471,9 @@ class FileView(QWidget):
         if not self._current_path:
             return
 
-        items = FileService.list_directory(self._current_path)
-        self._model.set_items(items)
+        self._items = FileService.list_directory(self._current_path)
+        self._table_model.set_items(self._items)
+        self._list_model.set_items(self._items)
 
     def refresh(self):
         """表示を更新"""
@@ -322,15 +509,26 @@ class FileView(QWidget):
     def get_selected_items(self) -> list[FileItem]:
         """選択されたアイテムを取得"""
         items = []
-        for index in self._table_view.selectionModel().selectedRows():
-            item = self._model.get_item(index)
-            if item:
-                items.append(item)
+        current_view = self._get_current_view()
+        model = self._get_current_model()
+
+        if self._view_mode == "details":
+            for index in current_view.selectionModel().selectedRows():
+                item = model.get_item(index)
+                if item:
+                    items.append(item)
+        else:
+            for index in current_view.selectionModel().selectedIndexes():
+                item = model.get_item(index)
+                if item:
+                    items.append(item)
+
         return items
 
     def sort_by(self, column: str, ascending: bool):
         """指定カラムでソート"""
-        self._model.sort_items(column, ascending)
+        self._table_model.sort_items(column, ascending)
+        self._list_model.sort_items(column, ascending)
 
     # クリップボード操作
     def copy_selected(self):
@@ -374,8 +572,17 @@ class FileView(QWidget):
         return len(FileView._clipboard_paths) > 0
 
     def _on_double_click(self, index: QModelIndex):
-        """ダブルクリック"""
-        item = self._model.get_item(index)
+        """ダブルクリック（テーブルビュー）"""
+        item = self._table_model.get_item(index)
+        if item:
+            if item.is_dir:
+                self.set_path(item.path)
+            else:
+                self.file_opened.emit(item.path)
+
+    def _on_list_double_click(self, index: QModelIndex):
+        """ダブルクリック（リストビュー）"""
+        item = self._list_model.get_item(index)
         if item:
             if item.is_dir:
                 self.set_path(item.path)
@@ -383,7 +590,12 @@ class FileView(QWidget):
                 self.file_opened.emit(item.path)
 
     def _on_selection_changed(self):
-        """選択変更"""
+        """選択変更（テーブルビュー）"""
+        items = self.get_selected_items()
+        self.selection_changed.emit(items)
+
+    def _on_list_selection_changed(self):
+        """選択変更（リストビュー）"""
         items = self.get_selected_items()
         self.selection_changed.emit(items)
 
@@ -452,7 +664,8 @@ class FileView(QWidget):
             ai_action = QAction("AIで分類・タグ付け", self)
             menu.addAction(ai_action)
 
-        menu.exec(self._table_view.viewport().mapToGlobal(pos))
+        current_view = self._get_current_view()
+        menu.exec(current_view.viewport().mapToGlobal(pos))
 
     def _open_selected(self):
         """選択アイテムを開く"""
