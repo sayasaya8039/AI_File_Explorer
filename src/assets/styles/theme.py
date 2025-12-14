@@ -6,8 +6,9 @@ COLORS = {
         "background": "#F0F9FF",
         "background_sub": "#E0F2FE",
         "surface": "#FFFFFF",
-        "text": "#334155",
-        "text_sub": "#64748B",
+        "text": "#0F172A",           # より濃い黒に変更
+        "text_sub": "#475569",       # サブテキストも濃く
+        "text_on_accent": "#0F172A", # アクセント上の文字
         "accent": "#7DD3FC",
         "accent_hover": "#38BDF8",
         "success": "#A7F3D0",
@@ -22,8 +23,9 @@ COLORS = {
         "background": "#0F172A",
         "background_sub": "#1E293B",
         "surface": "#1E293B",
-        "text": "#E0F2FE",
-        "text_sub": "#94A3B8",
+        "text": "#F8FAFC",            # より明るい白に変更
+        "text_sub": "#CBD5E1",        # サブテキストも明るく
+        "text_on_accent": "#0F172A",  # アクセント上の文字
         "accent": "#38BDF8",
         "accent_hover": "#7DD3FC",
         "success": "#34D399",
@@ -119,7 +121,7 @@ def get_stylesheet(theme: str = "light") -> str:
 
     QTreeView::item:selected, QListView::item:selected, QTableView::item:selected {{
         background-color: {c['accent']};
-        color: {c['text']};
+        color: {c['text_on_accent']};
     }}
 
     /* ヘッダー */
@@ -129,12 +131,13 @@ def get_stylesheet(theme: str = "light") -> str:
         padding: 8px;
         border: none;
         border-right: 1px solid {c['border']};
+        font-weight: bold;
     }}
 
     /* ボタン */
     QPushButton {{
         background-color: {c['accent']};
-        color: {c['text']};
+        color: {c['text_on_accent']};
         border: none;
         border-radius: 8px;
         padding: 8px 16px;
@@ -210,6 +213,7 @@ def get_stylesheet(theme: str = "light") -> str:
 
     QMenu::item:selected {{
         background-color: {c['accent']};
+        color: {c['text_on_accent']};
     }}
 
     /* ツールチップ */
@@ -224,7 +228,7 @@ def get_stylesheet(theme: str = "light") -> str:
     /* ステータスバー */
     QStatusBar {{
         background-color: {c['background_sub']};
-        color: {c['text_sub']};
+        color: {c['text']};
     }}
 
     /* プログレスバー */
@@ -289,10 +293,11 @@ def get_stylesheet(theme: str = "light") -> str:
     /* タグラベル */
     #tagLabel {{
         background-color: {c['accent']};
-        color: {c['text']};
+        color: {c['text_on_accent']};
         border-radius: 12px;
         padding: 4px 12px;
         font-size: 11px;
+        font-weight: bold;
     }}
 
     /* AIパネル */
