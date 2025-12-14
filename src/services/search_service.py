@@ -157,24 +157,143 @@ class SearchService:
         return results
 
     def update_tags(self, path: Path, tags: list[str]) -> None:
-        """ファイルのタグを更新"""
+        """ファイルのタグを更新（ファイルが存在しなければ追加）"""
         with self._lock:
             with sqlite3.connect(self.db_path) as conn:
-                conn.execute(
+                # まず更新を試みる
+                cursor = conn.execute(
                     "UPDATE files SET tags = ? WHERE path = ?",
                     (",".join(tags), str(path))
                 )
+                # 更新されなかった場合は新規挿入
+                if cursor.rowcount == 0:
+                    try:
+                        stat = path.stat()
+                        conn.execute("""
+                            INSERT INTO files
+                            (path, name, extension, is_dir, size, modified, indexed_at, tags)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """, (
+                            str(path),
+                            path.name,
+                            path.suffix.lower() if path.is_file() else "",
+                            1 if path.is_dir() else 0,
+                            stat.st_size if path.is_file() else 0,
+                            stat.st_mtime,
+                            datetime.now().timestamp(),
+                            ",".join(tags)
+                        ))
+                    except (PermissionError, OSError):
+                        pass
                 conn.commit()
 
-    def update_ai_info(self, path: Path, category: str, summary: str) -> None:
-        """AIによる分類情報を更新"""
+    def update_ai_info(self, path: Path, category: str, summary: str, tags: list[str] = None) -> None:
+        """AIによる分類情報を更新（ファイルが存在しなければ追加）"""
         with self._lock:
             with sqlite3.connect(self.db_path) as conn:
-                conn.execute(
-                    "UPDATE files SET ai_category = ?, ai_summary = ? WHERE path = ?",
-                    (category, summary, str(path))
-                )
+                if tags is not None:
+                    cursor = conn.execute(
+                        "UPDATE files SET ai_category = ?, ai_summary = ?, tags = ? WHERE path = ?",
+                        (category, summary, ",".join(tags), str(path))
+                    )
+                else:
+                    cursor = conn.execute(
+                        "UPDATE files SET ai_category = ?, ai_summary = ? WHERE path = ?",
+                        (category, summary, str(path))
+                    )
+                # 更新されなかった場合は新規挿入
+                if cursor.rowcount == 0:
+                    try:
+                        stat = path.stat()
+                        conn.execute("""
+                            INSERT INTO files
+                            (path, name, extension, is_dir, size, modified, indexed_at, ai_category, ai_summary, tags)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """, (
+                            str(path),
+                            path.name,
+                            path.suffix.lower() if path.is_file() else "",
+                            1 if path.is_dir() else 0,
+                            stat.st_size if path.is_file() else 0,
+                            stat.st_mtime,
+                            datetime.now().timestamp(),
+                            category,
+                            summary,
+                            ",".join(tags) if tags else ""
+                        ))
+                    except (PermissionError, OSError):
+                        pass
                 conn.commit()
+
+    def get_all_tags(self) -> list[str]:
+        """データベースに保存されている全タグを取得"""
+        tags = set()
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute("SELECT DISTINCT tags FROM files WHERE tags IS NOT NULL AND tags != ''")
+            for row in cursor.fetchall():
+                if row[0]:
+                    for tag in row[0].split(","):
+                        tag = tag.strip()
+                        if tag:
+                            tags.add(tag)
+        return sorted(tags)
+
+    def search_by_tag(self, tag: str, limit: int = 100) -> list[FileItem]:
+        """タグでファイルを検索"""
+        results: list[FileItem] = []
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.execute("""
+                SELECT path, name, extension, is_dir, size, modified, tags, ai_category, ai_summary
+                FROM files
+                WHERE tags LIKE ?
+                ORDER BY is_dir DESC, name ASC
+                LIMIT ?
+            """, (f"%{tag}%", limit))
+
+            for row in cursor.fetchall():
+                try:
+                    p = Path(row[0])
+                    if p.exists():
+                        item = FileItem(
+                            path=p,
+                            name=row[1],
+                            extension=row[2],
+                            is_dir=bool(row[3]),
+                            size=row[4],
+                            modified=datetime.fromtimestamp(row[5]) if row[5] else None,
+                            tags=row[6].split(",") if row[6] else [],
+                            ai_category=row[7] or "",
+                            ai_summary=row[8] or ""
+                        )
+                        results.append(item)
+                except Exception:
+                    continue
+
+        return results
+
+    def get_ai_info_for_paths(self, paths: list[Path]) -> dict[Path, dict]:
+        """複数パスのAI情報を取得"""
+        result = {}
+        if not paths:
+            return result
+
+        with sqlite3.connect(self.db_path) as conn:
+            placeholders = ",".join("?" * len(paths))
+            cursor = conn.execute(f"""
+                SELECT path, tags, ai_category, ai_summary
+                FROM files
+                WHERE path IN ({placeholders})
+            """, [str(p) for p in paths])
+
+            for row in cursor.fetchall():
+                path = Path(row[0])
+                result[path] = {
+                    "tags": row[1].split(",") if row[1] else [],
+                    "category": row[2] or "",
+                    "summary": row[3] or ""
+                }
+
+        return result
 
     def clear_index(self) -> None:
         """インデックスをクリア"""

@@ -4,11 +4,11 @@ from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QTableView, QListView,
     QTreeView, QHeaderView, QAbstractItemView, QMenu, QMessageBox,
     QInputDialog, QStyledItemDelegate, QStyle, QApplication, QToolTip, QLabel,
-    QStackedWidget
+    QStackedWidget, QFileIconProvider
 )
 from PySide6.QtCore import (
     Signal, Qt, QModelIndex, QAbstractTableModel, QAbstractListModel,
-    QSize, QMimeData, QUrl, QPoint, QEvent
+    QSize, QMimeData, QUrl, QPoint, QEvent, QFileInfo
 )
 from PySide6.QtGui import QAction, QIcon, QColor, QPainter, QKeyEvent, QClipboard, QPixmap, QImage
 
@@ -18,6 +18,9 @@ from src.services.file_service import FileService
 
 # 画像ファイル拡張子
 IMAGE_EXTENSIONS = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp', '.ico', '.tiff', '.tif'}
+
+# システムアイコンプロバイダー（グローバル）
+_icon_provider = QFileIconProvider()
 
 
 class ThumbnailCache:
@@ -203,14 +206,9 @@ class FileListModel(QAbstractListModel):
                 if thumbnail:
                     return thumbnail
 
-        # 通常のアイコン
-        style = QApplication.style()
-        if style:
-            if item.is_dir:
-                return style.standardIcon(QStyle.StandardPixmap.SP_DirIcon)
-            else:
-                return style.standardIcon(QStyle.StandardPixmap.SP_FileIcon)
-        return QIcon()
+        # システムアイコンを取得
+        file_info = QFileInfo(str(item.path))
+        return _icon_provider.icon(file_info)
 
 
 class FileTableModel(QAbstractTableModel):
@@ -316,14 +314,9 @@ class FileTableModel(QAbstractTableModel):
                 if thumbnail:
                     return thumbnail
 
-        # 通常のアイコン
-        style = self.parent().style() if self.parent() else None
-        if style:
-            if item.is_dir:
-                return style.standardIcon(QStyle.StandardPixmap.SP_DirIcon)
-            else:
-                return style.standardIcon(QStyle.StandardPixmap.SP_FileIcon)
-        return QIcon()
+        # システムアイコンを取得
+        file_info = QFileInfo(str(item.path))
+        return _icon_provider.icon(file_info)
 
 
 class FileView(QWidget):
@@ -407,6 +400,8 @@ class FileView(QWidget):
         self._icon_view.setResizeMode(QListView.ResizeMode.Adjust)
         self._icon_view.setWrapping(True)
         self._icon_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._icon_view.setSelectionRectVisible(True)  # ラバーバンド選択を有効化
+        self._icon_view.setDragEnabled(False)
         self._icon_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._icon_view.setMouseTracking(True)
         self._icon_view.viewport().installEventFilter(self)
@@ -424,6 +419,8 @@ class FileView(QWidget):
         self._list_view.setIconSize(QSize(20, 20))
         self._list_view.setSpacing(2)
         self._list_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._list_view.setSelectionRectVisible(True)  # ラバーバンド選択を有効化
+        self._list_view.setDragEnabled(False)
         self._list_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._list_view.setMouseTracking(True)
         self._list_view.viewport().installEventFilter(self)
@@ -444,6 +441,8 @@ class FileView(QWidget):
         self._tile_view.setResizeMode(QListView.ResizeMode.Adjust)
         self._tile_view.setWrapping(True)
         self._tile_view.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
+        self._tile_view.setSelectionRectVisible(True)  # ラバーバンド選択を有効化
+        self._tile_view.setDragEnabled(False)
         self._tile_view.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._tile_view.setMouseTracking(True)
         self._tile_view.viewport().installEventFilter(self)
@@ -488,10 +487,18 @@ class FileView(QWidget):
         return self._list_model
 
     def eventFilter(self, obj, event):
-        """イベントフィルター（画像プレビュー用）"""
+        """イベントフィルター（画像プレビュー・空クリック処理用）"""
         current_view = self._get_current_view()
         if obj == current_view.viewport():
-            if event.type() == QEvent.Type.MouseMove:
+            if event.type() == QEvent.Type.MouseButtonPress:
+                # 空の領域をクリックしたら選択をクリア
+                pos = event.pos()
+                index = current_view.indexAt(pos)
+                if not index.isValid():
+                    current_view.clearSelection()
+                    self.selection_changed.emit([])
+
+            elif event.type() == QEvent.Type.MouseMove:
                 pos = event.pos()
                 index = current_view.indexAt(pos)
 

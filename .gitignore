@@ -36,5 +36,7 @@ Thumbs.db
 *.db
 *.sqlite
 
-# Keep EXE in build folder
-!AI_File_Explorer/
+# Build outputs
+build/
+dist/
+*.exe

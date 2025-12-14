@@ -53,21 +53,30 @@ class TabManager(QTabWidget):
     def _add_new_tab_button(self):
         """新規タブボタンを追加"""
         corner_widget = QWidget()
+        corner_widget.setFixedHeight(36)
         layout = QHBoxLayout(corner_widget)
-        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setContentsMargins(8, 4, 12, 4)
+        layout.setSpacing(0)
 
-        new_tab_btn = QPushButton("+")
-        new_tab_btn.setFixedSize(28, 28)
+        new_tab_btn = QPushButton("＋ 新規タブ")
+        new_tab_btn.setFixedHeight(28)
+        new_tab_btn.setMinimumWidth(90)
+        new_tab_btn.setToolTip("新しいタブを開く (Ctrl+T)")
         new_tab_btn.setStyleSheet("""
             QPushButton {
-                background-color: transparent;
+                background-color: #38BDF8;
                 border: none;
-                font-size: 18px;
+                border-radius: 6px;
+                font-size: 13px;
                 font-weight: bold;
+                color: #0F172A;
+                padding: 4px 12px;
             }
             QPushButton:hover {
-                background-color: rgba(125, 211, 252, 0.3);
-                border-radius: 14px;
+                background-color: #7DD3FC;
+            }
+            QPushButton:pressed {
+                background-color: #0EA5E9;
             }
         """)
         new_tab_btn.clicked.connect(self.new_tab_requested.emit)

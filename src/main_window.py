@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
     QSplitter, QStatusBar, QMessageBox, QApplication
 )
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut, QAction
+from PySide6.QtGui import QKeySequence, QShortcut, QAction, QIcon
 
 from src.models.settings import Settings
 from src.assets.styles.theme import get_stylesheet
@@ -36,10 +36,29 @@ class MainWindow(QMainWindow):
         # 初期ディレクトリを開く
         self._open_initial_directory()
 
+        # データベースから既存タグを読み込んでサイドバーに追加
+        self._load_existing_tags()
+
+    def _load_existing_tags(self):
+        """データベースから既存タグを読み込む"""
+        existing_tags = self.search_service.get_all_tags()
+        self.sidebar.add_tags(existing_tags)
+
     def _setup_ui(self):
         """UIを構築"""
         self.setWindowTitle("AI File Explorer")
         self.setMinimumSize(1000, 700)
+
+        # ウィンドウアイコンを設定
+        import sys
+        if getattr(sys, 'frozen', False):
+            # PyInstallerでビルドされた場合
+            icon_path = Path(sys._MEIPASS) / "icon.ico"
+        else:
+            # 開発環境
+            icon_path = Path(__file__).parent.parent.parent / "icon.ico"
+        if icon_path.exists():
+            self.setWindowIcon(QIcon(str(icon_path)))
         self.resize(
             self.settings.window_width,
             self.settings.window_height
@@ -97,6 +116,7 @@ class MainWindow(QMainWindow):
         # サイドバー
         self.sidebar = Sidebar()
         self.sidebar.path_selected.connect(self._navigate_to)
+        self.sidebar.tag_selected.connect(self._search_by_tag)
         self.sidebar.cleanup_btn.clicked.connect(self._show_cleanup_dialog)
         splitter.addWidget(self.sidebar)
 
@@ -115,7 +135,8 @@ class MainWindow(QMainWindow):
 
         # AIパネル
         self.ai_panel = AIPanel(self.settings)
-        self.ai_panel.tag_applied.connect(self._on_tag_applied)
+        self.ai_panel.ai_info_applied.connect(self._on_ai_info_applied)
+        self.ai_panel.all_tags_applied.connect(self._refresh)
         self.ai_panel.cleanup_requested.connect(self._on_cleanup_requested)
         splitter.addWidget(self.ai_panel)
 
@@ -208,10 +229,28 @@ class MainWindow(QMainWindow):
         # ステータスバー更新
         view = self._get_current_file_view()
         if view:
-            items = view._model._items
+            items = view._table_model._items
             dirs = sum(1 for i in items if i.is_dir)
             files = len(items) - dirs
             self.status_bar.showMessage(f"{dirs}個のフォルダ、{files}個のファイル")
+
+            # AI情報を読み込んでFileItemに反映
+            self._load_ai_info_for_items(items)
+
+    def _load_ai_info_for_items(self, items: list):
+        """FileItemにAI情報を読み込む"""
+        if not items:
+            return
+
+        paths = [item.path for item in items]
+        ai_info = self.search_service.get_ai_info_for_paths(paths)
+
+        for item in items:
+            if item.path in ai_info:
+                info = ai_info[item.path]
+                item.tags = info.get("tags", [])
+                item.ai_category = info.get("category", "")
+                item.ai_summary = info.get("summary", "")
 
     def _on_tab_changed(self, index: int):
         """タブが切り替わった"""
@@ -221,10 +260,8 @@ class MainWindow(QMainWindow):
 
     def _on_selection_changed(self, items: list):
         """選択が変更された"""
-        if items and len(items) == 1:
-            self.ai_panel.set_file(items[0])
-        else:
-            self.ai_panel.set_file(None)
+        # AIパネルに全ての選択アイテムを渡す（複数ファイル対応）
+        self.ai_panel.set_files(items)
 
         # ツールバーボタンの状態を更新
         has_selection = len(items) > 0
@@ -382,6 +419,26 @@ class MainWindow(QMainWindow):
         if view:
             view.refresh()
 
+    def _search_by_tag(self, tag: str):
+        """タグでファイルを検索"""
+        view = self._get_current_file_view()
+        if not view:
+            return
+
+        self.status_bar.showMessage(f"タグ「{tag}」を検索中...")
+
+        results = self.search_service.search_by_tag(tag)
+
+        # 結果をセット（0件でも空リストをセット）
+        view._table_model.set_items(results)
+        view._list_model.set_items(results)
+        self.toolbar.set_path(Path(f"タグ検索: {tag}"))
+
+        if results:
+            self.status_bar.showMessage(f"タグ「{tag}」: {len(results)}件見つかりました")
+        else:
+            self.status_bar.showMessage(f"タグ「{tag}」に一致するファイルがありません")
+
     def _open_file(self, path: Path):
         """ファイルを開く"""
         try:
@@ -399,10 +456,13 @@ class MainWindow(QMainWindow):
         """デスクトップ整理ダイアログを表示"""
         self.ai_panel._show_cleanup_suggestions()
 
-    def _on_tag_applied(self, path: Path, tags: list):
-        """タグが適用された"""
-        self.search_service.update_tags(path, tags)
-        self.status_bar.showMessage(f"タグを適用しました: {', '.join(tags)}")
+    def _on_ai_info_applied(self, path: Path, category: str, summary: str, tags: list):
+        """AI分析情報が適用された"""
+        self.search_service.update_ai_info(path, category, summary, tags)
+        self.status_bar.showMessage(f"AI情報を適用しました: {category} - {', '.join(tags)}")
+
+        # サイドバーにタグを追加
+        self.sidebar.add_tags(tags)
 
     def _on_cleanup_requested(self, suggestions: list):
         """整理が要求された"""

@@ -14,6 +14,7 @@ class Sidebar(QWidget):
     """サイドバー：クイックアクセス・ドライブ・タグ"""
 
     path_selected = Signal(Path)
+    tag_selected = Signal(str)  # タグ検索用シグナル
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -135,6 +136,7 @@ class Sidebar(QWidget):
     def _load_tags(self):
         """タグを読み込む"""
         self.tag_tree.clear()
+        self._existing_tags = set()  # 既存タグを追跡
         default_tags = [
             "仕事",
             "個人",
@@ -143,9 +145,15 @@ class Sidebar(QWidget):
             "アーカイブ",
         ]
         for tag in default_tags:
+            self._add_tag_item(tag)
+
+    def _add_tag_item(self, tag: str):
+        """タグアイテムを追加（内部用）"""
+        if tag and tag not in self._existing_tags:
             item = QTreeWidgetItem([f"# {tag}"])
             item.setData(0, Qt.ItemDataRole.UserRole, tag)
             self.tag_tree.addTopLevelItem(item)
+            self._existing_tags.add(tag)
 
     def _on_item_clicked(self, item: QTreeWidgetItem, column: int):
         """アイテムがクリックされた"""
@@ -155,11 +163,15 @@ class Sidebar(QWidget):
 
     def _on_tag_clicked(self, item: QTreeWidgetItem, column: int):
         """タグがクリックされた"""
-        # タグ検索は別途実装
-        pass
+        tag = item.data(0, Qt.ItemDataRole.UserRole)
+        if tag:
+            self.tag_selected.emit(tag)
 
     def add_tag(self, tag: str):
-        """タグを追加"""
-        item = QTreeWidgetItem([f"# {tag}"])
-        item.setData(0, Qt.ItemDataRole.UserRole, tag)
-        self.tag_tree.addTopLevelItem(item)
+        """タグを追加（重複チェック付き）"""
+        self._add_tag_item(tag)
+
+    def add_tags(self, tags: list[str]):
+        """複数タグを追加（重複チェック付き）"""
+        for tag in tags:
+            self._add_tag_item(tag)

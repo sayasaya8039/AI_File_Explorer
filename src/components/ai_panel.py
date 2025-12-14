@@ -33,14 +33,17 @@ class AIWorker(QObject):
 class AIPanel(QWidget):
     """AI分類・情報パネル"""
 
-    tag_applied = Signal(Path, list)
+    tag_applied = Signal(Path, list)  # 互換性のため残す
+    ai_info_applied = Signal(Path, str, str, list)  # path, category, summary, tags
+    all_tags_applied = Signal()  # 全てのタグ適用完了
     cleanup_requested = Signal(list)
 
     def __init__(self, settings: Settings, parent=None):
         super().__init__(parent)
         self.settings = settings
         self.ai_service = AIService(settings)
-        self._current_item: FileItem | None = None
+        self._current_items: list[FileItem] = []  # 複数ファイル対応
+        self._current_results: dict[Path, dict] = {}  # 複数結果保存
         self._setup_ui()
 
     def _setup_ui(self):
@@ -153,13 +156,32 @@ class AIPanel(QWidget):
         layout.addWidget(self.cleanup_info)
 
     def set_file(self, item: FileItem | None):
-        """表示するファイルを設定"""
-        self._current_item = item
-        self._current_result = None
-
+        """表示するファイルを設定（単一ファイル）"""
         if item:
+            self.set_files([item])
+        else:
+            self.set_files([])
+
+    def set_files(self, items: list[FileItem]):
+        """表示するファイルを設定（複数ファイル対応）"""
+        self._current_items = items
+        self._current_results = {}
+
+        if not items:
+            self.file_info.setText("ファイルを選択してください")
+            self.analyze_btn.setEnabled(False)
+            self.analyze_btn.setText("AIで分析")
+            self.category_label.setText("-")
+            self._update_tags([])
+            self.description_label.setText("-")
+            self.apply_tags_btn.setVisible(False)
+            return
+
+        # ファイル情報を表示
+        if len(items) == 1:
+            item = items[0]
             self.file_info.setText(f"{item.name}\n{item.size_str}")
-            self.analyze_btn.setEnabled(True)
+            self.analyze_btn.setText("AIで分析")
 
             # 既存のAI情報があれば表示
             if item.ai_category:
@@ -174,13 +196,24 @@ class AIPanel(QWidget):
             else:
                 self.description_label.setText("-")
         else:
-            self.file_info.setText("ファイルを選択してください")
-            self.analyze_btn.setEnabled(False)
+            # 複数ファイル選択時
+            total_size = sum(i.size for i in items if not i.is_dir)
+            self.file_info.setText(f"{len(items)}個のファイルを選択中\n合計: {self._format_size(total_size)}")
+            self.analyze_btn.setText(f"AIで一括分析 ({len(items)}件)")
             self.category_label.setText("-")
             self._update_tags([])
-            self.description_label.setText("-")
+            self.description_label.setText("複数ファイルを一括分析できます")
 
+        self.analyze_btn.setEnabled(True)
         self.apply_tags_btn.setVisible(False)
+
+    def _format_size(self, size: int) -> str:
+        """サイズをフォーマット"""
+        for unit in ["B", "KB", "MB", "GB"]:
+            if size < 1024:
+                return f"{size:.1f} {unit}"
+            size /= 1024
+        return f"{size:.1f} TB"
 
     def _update_tags(self, tags: list[str]):
         """タグ表示を更新"""
@@ -209,37 +242,89 @@ class AIPanel(QWidget):
             self.tags_layout.addWidget(no_tags)
 
     def _analyze_file(self):
-        """ファイルをAIで分析"""
-        if not self._current_item:
+        """ファイルをAIで分析（複数ファイル対応）"""
+        if not self._current_items:
             return
 
         self.progress.setVisible(True)
         self.analyze_btn.setEnabled(False)
 
-        # AI分析を実行
-        result = self.ai_service.classify_file(self._current_item.path)
-        self._on_analysis_complete(result)
+        if len(self._current_items) == 1:
+            # 単一ファイル分析
+            result = self.ai_service.classify_file(self._current_items[0].path)
+            self._current_results = {self._current_items[0].path: result}
+            self._on_single_analysis_complete(result)
+        else:
+            # 複数ファイル一括分析
+            paths = [item.path for item in self._current_items]
+            self._current_results = self.ai_service.batch_classify(paths)
+            self._on_batch_analysis_complete()
 
-    def _on_analysis_complete(self, result: dict):
-        """分析完了"""
+    def _on_single_analysis_complete(self, result: dict):
+        """単一ファイル分析完了"""
         self.progress.setVisible(False)
         self.analyze_btn.setEnabled(True)
 
-        self._current_result = result
         self.category_label.setText(result.get("category", "-"))
         self._update_tags(result.get("tags", []))
         self.description_label.setText(result.get("summary", "-"))
 
         self.apply_tags_btn.setVisible(True)
         self.apply_tags_btn.setEnabled(True)
+        self.apply_tags_btn.setText("タグを適用")
+
+    def _on_batch_analysis_complete(self):
+        """複数ファイル分析完了"""
+        self.progress.setVisible(False)
+        self.analyze_btn.setEnabled(True)
+
+        # カテゴリ集計
+        categories = {}
+        all_tags = []
+        for path, result in self._current_results.items():
+            cat = result.get("category", "その他")
+            categories[cat] = categories.get(cat, 0) + 1
+            all_tags.extend(result.get("tags", []))
+
+        # 最も多いカテゴリを表示
+        if categories:
+            top_category = max(categories, key=categories.get)
+            self.category_label.setText(f"{top_category} ({categories[top_category]}件)")
+
+        # 頻出タグを表示
+        tag_counts = {}
+        for tag in all_tags:
+            tag_counts[tag] = tag_counts.get(tag, 0) + 1
+        top_tags = sorted(tag_counts.keys(), key=lambda x: tag_counts[x], reverse=True)[:5]
+        self._update_tags(top_tags)
+
+        # 結果サマリー
+        summary_lines = []
+        for cat, count in sorted(categories.items(), key=lambda x: x[1], reverse=True)[:3]:
+            summary_lines.append(f"• {cat}: {count}件")
+        self.description_label.setText("\n".join(summary_lines))
+
+        self.apply_tags_btn.setVisible(True)
+        self.apply_tags_btn.setEnabled(True)
+        self.apply_tags_btn.setText(f"全てにタグを適用 ({len(self._current_results)}件)")
 
     def _apply_tags(self):
-        """タグを適用"""
-        if self._current_item and self._current_result:
-            tags = self._current_result.get("tags", [])
-            self.tag_applied.emit(self._current_item.path, tags)
-            self.apply_tags_btn.setEnabled(False)
-            self.apply_tags_btn.setText("適用済み")
+        """タグを適用（複数ファイル対応）"""
+        if not self._current_results:
+            return
+
+        for path, result in self._current_results.items():
+            tags = result.get("tags", [])
+            category = result.get("category", "")
+            summary = result.get("summary", "")
+            # 新しいシグナルでAI情報全体を送信
+            self.ai_info_applied.emit(path, category, summary, tags)
+
+        self.apply_tags_btn.setEnabled(False)
+        self.apply_tags_btn.setText("適用済み")
+
+        # 全て適用完了を通知（ビューリフレッシュ用）
+        self.all_tags_applied.emit()
 
     def _show_cleanup_suggestions(self):
         """デスクトップ整理提案を表示"""
