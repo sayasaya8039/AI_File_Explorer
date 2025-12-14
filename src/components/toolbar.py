@@ -190,14 +190,15 @@ class Toolbar(QWidget):
         btn.setCheckable(checkable)
         btn.setStyleSheet("""
             QToolButton {
-                font-size: 14px;
+                font-size: 16px;
                 border: none;
                 border-radius: 4px;
                 background: transparent;
-                color: #0F172A;
+                color: #E0F2FE;
             }
             QToolButton:hover {
                 background-color: rgba(125, 211, 252, 0.3);
+                color: #FFFFFF;
             }
             QToolButton:pressed {
                 background-color: rgba(125, 211, 252, 0.5);
@@ -206,7 +207,7 @@ class Toolbar(QWidget):
                 background-color: rgba(125, 211, 252, 0.5);
             }
             QToolButton:disabled {
-                color: #94A3B8;
+                color: #64748B;
             }
             QToolButton::menu-indicator {
                 image: none;
@@ -224,7 +225,7 @@ class Toolbar(QWidget):
         separator = QFrame()
         separator.setFrameShape(QFrame.Shape.VLine)
         separator.setFrameShadow(QFrame.Shadow.Sunken)
-        separator.setStyleSheet("color: #CBD5E1;")
+        separator.setStyleSheet("color: rgba(255, 255, 255, 0.3);")
         return separator
 
     def _on_path_entered(self):
