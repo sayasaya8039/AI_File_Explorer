@@ -1,0 +1,8 @@
+PySide6>=6.6.0
+anthropic>=0.40.0
+openai>=1.50.0
+watchdog>=4.0.0
+send2trash>=1.8.0
+pillow>=10.0.0
+python-magic-bin>=0.4.14
+pyinstaller>=6.0.0

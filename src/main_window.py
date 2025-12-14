@@ -1,0 +1,356 @@
+"""メインウィンドウ"""
+import os
+import subprocess
+from pathlib import Path
+from PySide6.QtWidgets import (
+    QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
+    QSplitter, QStatusBar, QMessageBox, QApplication
+)
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut, QAction
+
+from src.models.settings import Settings
+from src.assets.styles.theme import get_stylesheet
+from src.components.sidebar import Sidebar
+from src.components.tab_manager import TabManager
+from src.components.file_view import FileView
+from src.components.toolbar import Toolbar
+from src.components.search_bar import SearchBar
+from src.components.ai_panel import AIPanel
+from src.components.settings_dialog import SettingsDialog
+from src.services.search_service import SearchService
+
+
+class MainWindow(QMainWindow):
+    """AI File Explorerメインウィンドウ"""
+
+    def __init__(self):
+        super().__init__()
+        self.settings = Settings.load()
+        self.search_service = SearchService()
+
+        self._setup_ui()
+        self._setup_shortcuts()
+        self._apply_theme()
+
+        # 初期ディレクトリを開く
+        self._open_initial_directory()
+
+    def _setup_ui(self):
+        """UIを構築"""
+        self.setWindowTitle("AI File Explorer")
+        self.setMinimumSize(1000, 700)
+        self.resize(
+            self.settings.window_width,
+            self.settings.window_height
+        )
+
+        # 中央ウィジェット
+        central = QWidget()
+        self.setCentralWidget(central)
+
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # ツールバー
+        self.toolbar = Toolbar()
+        self.toolbar.back_clicked.connect(self._go_back)
+        self.toolbar.forward_clicked.connect(self._go_forward)
+        self.toolbar.up_clicked.connect(self._go_up)
+        self.toolbar.refresh_clicked.connect(self._refresh)
+        self.toolbar.path_entered.connect(self._navigate_to)
+        self.toolbar.settings_clicked.connect(self._show_settings)
+        main_layout.addWidget(self.toolbar)
+
+        # 検索バー
+        search_container = QWidget()
+        search_layout = QHBoxLayout(search_container)
+        search_layout.setContentsMargins(8, 4, 8, 4)
+
+        self.search_bar = SearchBar()
+        self.search_bar.search_requested.connect(self._search)
+        self.search_bar.search_cleared.connect(self._clear_search)
+        search_layout.addWidget(self.search_bar)
+
+        main_layout.addWidget(search_container)
+
+        # メインコンテンツ（スプリッター）
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+
+        # サイドバー
+        self.sidebar = Sidebar()
+        self.sidebar.path_selected.connect(self._navigate_to)
+        self.sidebar.cleanup_btn.clicked.connect(self._show_cleanup_dialog)
+        splitter.addWidget(self.sidebar)
+
+        # 中央エリア（タブ＋ファイルビュー）
+        center_widget = QWidget()
+        center_layout = QVBoxLayout(center_widget)
+        center_layout.setContentsMargins(0, 0, 0, 0)
+        center_layout.setSpacing(0)
+
+        self.tab_manager = TabManager()
+        self.tab_manager.currentChanged.connect(self._on_tab_changed)
+        self.tab_manager.new_tab_requested.connect(self._new_tab)
+        center_layout.addWidget(self.tab_manager)
+
+        splitter.addWidget(center_widget)
+
+        # AIパネル
+        self.ai_panel = AIPanel(self.settings)
+        self.ai_panel.tag_applied.connect(self._on_tag_applied)
+        self.ai_panel.cleanup_requested.connect(self._on_cleanup_requested)
+        splitter.addWidget(self.ai_panel)
+
+        # スプリッターのサイズ設定
+        splitter.setSizes([self.settings.sidebar_width, 700, 280])
+
+        main_layout.addWidget(splitter, stretch=1)
+
+        # ステータスバー
+        self.status_bar = QStatusBar()
+        self.setStatusBar(self.status_bar)
+        self.status_bar.showMessage("準備完了")
+
+    def _setup_shortcuts(self):
+        """キーボードショートカットを設定"""
+        # 検索フォーカス
+        QShortcut(QKeySequence("Ctrl+F"), self, self.search_bar.focus)
+
+        # 新規タブ
+        QShortcut(QKeySequence("Ctrl+T"), self, self._new_tab)
+
+        # タブを閉じる
+        QShortcut(QKeySequence("Ctrl+W"), self, self._close_current_tab)
+
+        # 更新
+        QShortcut(QKeySequence("F5"), self, self._refresh)
+
+        # 戻る・進む
+        QShortcut(QKeySequence("Alt+Left"), self, self._go_back)
+        QShortcut(QKeySequence("Alt+Right"), self, self._go_forward)
+        QShortcut(QKeySequence("Alt+Up"), self, self._go_up)
+
+        # 設定
+        QShortcut(QKeySequence("Ctrl+,"), self, self._show_settings)
+
+    def _apply_theme(self):
+        """テーマを適用"""
+        stylesheet = get_stylesheet(self.settings.theme)
+        self.setStyleSheet(stylesheet)
+
+    def _open_initial_directory(self):
+        """初期ディレクトリを開く"""
+        # デスクトップから開始
+        initial_path = Path.home() / "Desktop"
+        if not initial_path.exists():
+            initial_path = Path.home()
+
+        self._create_tab(initial_path)
+
+    def _create_tab(self, path: Path) -> FileView:
+        """新しいタブを作成"""
+        file_view = FileView()
+        file_view.path_changed.connect(self._on_path_changed)
+        file_view.file_opened.connect(self._open_file)
+        file_view.selection_changed.connect(self._on_selection_changed)
+        file_view.set_path(path)
+
+        self.tab_manager.add_tab(file_view, path)
+        return file_view
+
+    def _get_current_file_view(self) -> FileView | None:
+        """現在のファイルビューを取得"""
+        widget = self.tab_manager.currentWidget()
+        if isinstance(widget, FileView):
+            return widget
+        return None
+
+    def _navigate_to(self, path: Path):
+        """指定パスに移動"""
+        view = self._get_current_file_view()
+        if view:
+            view.set_path(path)
+
+    def _on_path_changed(self, path: Path):
+        """パスが変更された"""
+        self.toolbar.set_path(path)
+
+        # タブタイトルを更新
+        index = self.tab_manager.currentIndex()
+        self.tab_manager.update_tab_path(index, path)
+
+        # ステータスバー更新
+        view = self._get_current_file_view()
+        if view:
+            items = view._model._items
+            dirs = sum(1 for i in items if i.is_dir)
+            files = len(items) - dirs
+            self.status_bar.showMessage(f"{dirs}個のフォルダ、{files}個のファイル")
+
+    def _on_tab_changed(self, index: int):
+        """タブが切り替わった"""
+        view = self._get_current_file_view()
+        if view and view.get_current_path():
+            self.toolbar.set_path(view.get_current_path())
+
+    def _on_selection_changed(self, items: list):
+        """選択が変更された"""
+        if items and len(items) == 1:
+            self.ai_panel.set_file(items[0])
+        else:
+            self.ai_panel.set_file(None)
+
+        # ステータスバー更新
+        if items:
+            total_size = sum(i.size for i in items if not i.is_dir)
+            self.status_bar.showMessage(f"{len(items)}個選択中（{self._format_size(total_size)}）")
+
+    def _format_size(self, size: int) -> str:
+        """サイズをフォーマット"""
+        for unit in ["B", "KB", "MB", "GB"]:
+            if size < 1024:
+                return f"{size:.1f} {unit}"
+            size /= 1024
+        return f"{size:.1f} TB"
+
+    def _go_back(self):
+        """戻る"""
+        view = self._get_current_file_view()
+        if view:
+            view.go_back()
+
+    def _go_forward(self):
+        """進む"""
+        view = self._get_current_file_view()
+        if view:
+            view.go_forward()
+
+    def _go_up(self):
+        """上の階層へ"""
+        view = self._get_current_file_view()
+        if view:
+            view.go_up()
+
+    def _refresh(self):
+        """更新"""
+        view = self._get_current_file_view()
+        if view:
+            view.refresh()
+
+    def _new_tab(self):
+        """新しいタブを開く"""
+        current_view = self._get_current_file_view()
+        if current_view and current_view.get_current_path():
+            path = current_view.get_current_path()
+        else:
+            path = Path.home()
+        self._create_tab(path)
+
+    def _close_current_tab(self):
+        """現在のタブを閉じる"""
+        if self.tab_manager.count() > 1:
+            index = self.tab_manager.currentIndex()
+            self.tab_manager.tabCloseRequested.emit(index)
+
+    def _search(self, query: str):
+        """検索を実行"""
+        view = self._get_current_file_view()
+        if not view or not view.get_current_path():
+            return
+
+        self.status_bar.showMessage(f"「{query}」を検索中...")
+
+        # クイックサーチ
+        results = self.search_service.quick_search(
+            query,
+            view.get_current_path()
+        )
+
+        if results:
+            view._model.set_items(results)
+            self.status_bar.showMessage(f"{len(results)}件見つかりました")
+        else:
+            self.status_bar.showMessage("見つかりませんでした")
+
+    def _clear_search(self):
+        """検索をクリア"""
+        view = self._get_current_file_view()
+        if view:
+            view.refresh()
+
+    def _open_file(self, path: Path):
+        """ファイルを開く"""
+        try:
+            os.startfile(str(path))
+        except Exception as e:
+            QMessageBox.warning(self, "エラー", f"ファイルを開けませんでした:\n{e}")
+
+    def _show_settings(self):
+        """設定ダイアログを表示"""
+        dialog = SettingsDialog(self.settings, self)
+        if dialog.exec():
+            self._apply_theme()
+
+    def _show_cleanup_dialog(self):
+        """デスクトップ整理ダイアログを表示"""
+        self.ai_panel._show_cleanup_suggestions()
+
+    def _on_tag_applied(self, path: Path, tags: list):
+        """タグが適用された"""
+        self.search_service.update_tags(path, tags)
+        self.status_bar.showMessage(f"タグを適用しました: {', '.join(tags)}")
+
+    def _on_cleanup_requested(self, suggestions: list):
+        """整理が要求された"""
+        if not suggestions:
+            return
+
+        msg = "以下の整理を実行しますか？\n\n"
+        for s in suggestions[:3]:
+            msg += f"• {s['suggestion']} ({len(s['files'])}件)\n"
+
+        reply = QMessageBox.question(
+            self, "デスクトップ整理",
+            msg,
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+
+        if reply == QMessageBox.StandardButton.Yes:
+            self._execute_cleanup(suggestions)
+
+    def _execute_cleanup(self, suggestions: list):
+        """整理を実行"""
+        desktop = Path.home() / "Desktop"
+
+        for s in suggestions:
+            folder_name = s["target_folder"]
+            folder_path = desktop / folder_name
+
+            try:
+                folder_path.mkdir(exist_ok=True)
+
+                for file_name in s["files"]:
+                    src = desktop / file_name
+                    if src.exists():
+                        dst = folder_path / file_name
+                        src.rename(dst)
+
+            except Exception as e:
+                QMessageBox.warning(
+                    self, "エラー",
+                    f"整理中にエラーが発生しました:\n{e}"
+                )
+                return
+
+        self._refresh()
+        self.status_bar.showMessage("デスクトップを整理しました")
+
+    def closeEvent(self, event):
+        """ウィンドウを閉じる"""
+        # ウィンドウサイズを保存
+        self.settings.window_width = self.width()
+        self.settings.window_height = self.height()
+        self.settings.save()
+        event.accept()
